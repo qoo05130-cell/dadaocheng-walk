@@ -53,7 +53,9 @@
   <fieldset><legend>圖層</legend>
     <div class="row"><label><input type="checkbox" data-cat="building" checked> 建物</label><label><input type="checkbox" data-cat="street" checked> 街道</label>
       <label><input type="checkbox" data-cat="tree" checked> 示意樹</label><label><input type="checkbox" data-cat="ground" checked> 地面</label><label><input type="checkbox" id="stVis" checked> 街景站</label><label><input type="checkbox" id="cloudVis"> 點雲</label></div>
-    <div class="row" id="cloudRow" style="display:none">點大小 <input id="ptSize" type="range" min="1" max="8" value="3"><span id="ptSizeV">3</span>
+    <div class="row" id="cloudRow" style="display:none">點大小 <input id="ptSize" type="range" min="1" max="8" value="3"><span id="ptSizeV">3</span></div>
+    <div class="row" id="cloudRow2" style="display:none">顏色 <select id="ptColor"><option value="height">依高度</option><option value="photo">照片原色</option>
+      <option value="single">單色</option><option value="zone">依分區</option></select><input type="color" id="ptPick" value="#d9d4c7" style="display:none;width:36px;height:22px;padding:0;border:0">
       <span class="muted" id="cloudInfo"></span></div>
     <div class="row" id="zones"></div>
   </fieldset>
@@ -305,7 +307,7 @@ $("fov").oninput = (e) => { hfov = +e.target.value; $("fovV").textContent = `${h
 $("eye").oninput = (e) => { eye = +e.target.value; $("eyeV").textContent = `${eye.toFixed(1)} m`; };
 document.querySelectorAll("[data-cat]").forEach((cb) => cb.onchange = () => meshes[cb.dataset.cat].forEach((m) => m.visible = cb.checked));
 $("stVis").onchange = (e) => { if (stMesh) stMesh.visible = e.target.checked; };
-// ---------- point cloud layer (COLMAP, coloured by height above the street; no photo colours) ----------
+// ---------- point cloud layer (COLMAP; colour by height / photo / single / zone; photo colours only where provided) ----------
 let cloud = null, cloudLoading = false;
 const ptMat = new THREE.PointsMaterial({ size: 3, sizeAttenuation: false, vertexColors: true });
 function ramp(h) {                                // 0 m warm -> 8 m green -> 20 m blue -> 40 m+ violet
@@ -322,16 +324,39 @@ async function loadCloud() {
     const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       pos[3 * i] = zz.min[0] + Q[3 * i] * zz.scale[0]; pos[3 * i + 1] = zz.min[1] + Q[3 * i + 1] * zz.scale[1]; pos[3 * i + 2] = zz.min[2] + Q[3 * i + 2] * zz.scale[2];
-      const c = ramp(H[i] * zz.h_step); col[3 * i] = c[0] ** 2.2; col[3 * i + 1] = c[1] ** 2.2; col[3 * i + 2] = c[2] ** 2.2;
     }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    const pts = new THREE.Points(g, ptMat); pts.frustumCulled = true; cloud.add(pts); tot += n;
+    const pts = new THREE.Points(g, ptMat); pts.frustumCulled = true; pts.userData = { zz, H: H.slice(), rgb: null }; cloud.add(pts); tot += n;
+    await colourPoints(pts);
     $("cloudInfo").textContent = `${(tot / 1e6).toFixed(1)} M 點…`;
   }
-  root.add(cloud); cloudLoading = false; $("cloudInfo").textContent = `${(tot / 1e6).toFixed(1)} M 點（0.2 m 抽稀，依高度上色）`;
+  root.add(cloud); cloudLoading = false; $("cloudInfo").textContent = `${(tot / 1e6).toFixed(1)} M 點（0.2 m 抽稀）`;
 }
+const ZCOL = { z1: [0.90, 0.45, 0.30], z2: [0.95, 0.80, 0.30], z3: [0.40, 0.75, 0.45], z4: [0.35, 0.55, 0.90] };
+async function colourPoints(pts) {             // recolour one zone's points for the selected mode
+  const mode = $("ptColor").value, { zz, H } = pts.userData, n = zz.n, col = pts.geometry.getAttribute("color").array;
+  if (mode === "photo" && !pts.userData.rgb) {
+    try {
+      const b = zz.rgb_parts ? await loadBin(null, { parts: zz.rgb_parts }) : zz.rgb ? await (await fetch(`data/cloud_${zz.zone}_rgb.bin`)).arrayBuffer() : null;
+      if (!b || b.byteLength !== n * 3) throw new Error("no rgb");
+      pts.userData.rgb = new Uint8Array(b);
+    } catch (err) { $("cloudInfo").textContent = "這個版本沒有照片原色"; $("ptColor").value = "height"; return colourPoints(pts); }
+  }
+  const one = new THREE.Color($("ptPick").value).convertSRGBToLinear(), zc = ZCOL[zz.zone] || [0.8, 0.8, 0.8], R = pts.userData.rgb;
+  for (let i = 0; i < n; i++) {
+    let c;
+    if (mode === "photo") { col[3 * i] = (R[3 * i] / 255) ** 2.2; col[3 * i + 1] = (R[3 * i + 1] / 255) ** 2.2; col[3 * i + 2] = (R[3 * i + 2] / 255) ** 2.2; continue; }
+    if (mode === "single") { col[3 * i] = one.r; col[3 * i + 1] = one.g; col[3 * i + 2] = one.b; continue; }
+    c = mode === "zone" ? zc : ramp(H[i] * zz.h_step);
+    col[3 * i] = c[0] ** 2.2; col[3 * i + 1] = c[1] ** 2.2; col[3 * i + 2] = c[2] ** 2.2;
+  }
+  pts.geometry.getAttribute("color").needsUpdate = true;
+}
+async function recolour() { if (!cloud) return; for (const p of cloud.children) await colourPoints(p); }
+$("ptColor").onchange = async () => { $("ptPick").style.display = $("ptColor").value === "single" ? "" : "none"; await recolour(); };
+$("ptPick").oninput = () => recolour();
 $("cloudVis").onchange = async (e) => {
-  $("cloudRow").style.display = e.target.checked ? "" : "none";
+  $("cloudRow").style.display = $("cloudRow2").style.display = e.target.checked ? "" : "none";
   if (e.target.checked && !cloud && !cloudLoading) { try { await loadCloud(); } catch (err) { $("cloudInfo").textContent = "點雲載入失敗"; console.warn(err); } }
   if (cloud) cloud.visible = $("cloudVis").checked;
 };
