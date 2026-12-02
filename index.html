@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>大稻埕步行模型</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg: #f3f1ec; --panel: rgba(255,255,255,0.92); --ink: #1d232a; --muted: #5d6670; --line: #d6d2c8; --accent: #2f6fa8; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #15181c; --panel: rgba(28,32,37,0.92); --ink: #e8e6e1; --muted: #a2a8ae; --line: #3a4047; --accent: #6fa8dc; } }
+  :root[data-theme="dark"] { --bg: #15181c; --panel: rgba(28,32,37,0.92); --ink: #e8e6e1; --muted: #a2a8ae; --line: #3a4047; --accent: #6fa8dc; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.45 "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  .panel { position: absolute; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.12); }
+  #ui { top: 12px; left: 12px; width: 268px; max-height: calc(100% - 24px); overflow: auto; }
+  #ui h1 { font-size: 15px; margin: 0 0 2px; }
+  #ui .sub { color: var(--muted); font-size: 11.5px; margin-bottom: 8px; }
+  #ui fieldset { border: 0; border-top: 1px solid var(--line); margin: 8px 0 0; padding: 8px 0 0; }
+  #ui legend { color: var(--muted); font-size: 11.5px; padding: 0 4px 0 0; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  button { font: inherit; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+  button.on, button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  input[type=text] { font: inherit; width: 70px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--ink); }
+  input[type=range] { width: 120px; }
+  label { cursor: pointer; }
+  #info { right: 12px; bottom: 12px; width: 300px; max-height: 45%; overflow: auto; display: none; }
+  #info h2 { font-size: 14px; margin: 0 0 4px; }
+  #info dl { margin: 0; } #info dt { color: var(--muted); font-size: 11.5px; margin-top: 5px; } #info dd { margin: 0; word-break: break-word; }
+  #status { left: 50%; transform: translateX(-50%); bottom: 12px; font-size: 12px; color: var(--muted); }
+  #cross { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none; display: none; }
+  #cross::before, #cross::after { content: ""; position: absolute; background: rgba(255,255,255,0.85); box-shadow: 0 0 2px #000; }
+  #cross::before { left: 6px; top: 0; width: 2px; height: 14px; } #cross::after { top: 6px; left: 0; height: 2px; width: 14px; }
+  .muted { color: var(--muted); font-size: 11.5px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
+  @media (max-width: 640px) { #ui { width: auto; right: 12px; max-height: 45%; } #info { left: 12px; width: auto; } }
+</style>
+</head>
+<body>
+<div id="cross"></div>
+<div id="ui" class="panel">
+  <h1>大稻埕步行模型</h1>
+  <div class="sub">研究用模型，不含任何街景影像。建物外框、正射影像、電子地圖：內政部國土測繪中心（政府資料開放授權）；幾何依點雲與官方外框（LOD300）。示意模型，尺寸與現況可能不同。</div>
+  <div class="row"><button id="mWalk" class="on">步行</button><button id="mBird">鳥瞰</button><button id="gsv" class="primary" title="G">在 Google 街景開啟</button></div>
+  <fieldset><legend>街景站</legend>
+    <div class="row"><button id="near" title="N">最近的站</button><button id="prev" title="[">‹</button><button id="next" title="]">›</button>
+      <input id="stIn" type="text" placeholder="站號"><button id="go">跳</button></div>
+    <div class="muted" id="stInfo">—</div>
+  </fieldset>
+  <fieldset><legend>視角</legend>
+    <div class="row">水平視野 <input id="fov" type="range" min="40" max="110" value="75"><span id="fovV">75°</span></div>
+    <div class="row">眼高 <input id="eye" type="range" min="1.2" max="2.6" step="0.1" value="1.6"><span id="eyeV">1.6 m</span></div>
+  </fieldset>
+  <fieldset><legend>圖層</legend>
+    <div class="row"><label><input type="checkbox" data-cat="building" checked> 建物</label><label><input type="checkbox" data-cat="street" checked> 街道</label>
+      <label><input type="checkbox" data-cat="tree" checked> 示意樹</label><label><input type="checkbox" data-cat="ground" checked> 地面</label><label><input type="checkbox" id="stVis" checked> 街景站</label></div>
+    <div class="row" id="zones"></div>
+  </fieldset>
+  <fieldset><legend>光影</legend>
+    <div class="row"><label><input type="checkbox" id="fxSh" checked> 陰影</label><label><input type="checkbox" id="fxAo" checked> 環境光遮蔽</label></div>
+    <div class="row">太陽方位 <input id="sunAz" type="range" min="0" max="359" value="215"><span id="sunAzV">215°</span></div>
+    <div class="row">太陽高度 <input id="sunEl" type="range" min="8" max="85" value="50"><span id="sunElV">50°</span></div>
+    <div class="muted">陰影與太陽位置為示意（不是拍攝當時的日照）。電腦較慢時可關掉環境光遮蔽。</div>
+  </fieldset>
+  <fieldset><legend>操作</legend>
+    <div class="muted">步行：點畫面鎖定滑鼠，<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動、<kbd>Shift</kbd> 快走、滑鼠轉向、<kbd>Esc</kbd> 解除；鎖定時點一下＝查看準星指的建物。
+      <kbd>N</kbd> 最近站、<kbd>[</kbd><kbd>]</kbd> 前後站、<kbd>G</kbd> 開街景、<kbd>B</kbd> 鳥瞰。鳥瞰：拖曳旋轉、右鍵平移、點建物看資料、點青色站跳過去。</div>
+  </fieldset>
+  <div class="muted" id="pos" style="margin-top:8px">載入中…</div>
+</div>
+<div id="info" class="panel"></div>
+<div id="status" class="panel">載入中…</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.3/build/index.module.js",
+  "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.33.4/build/index.js",
+  "n8ao": "https://cdn.jsdelivr.net/npm/n8ao@1.8.1/dist/N8AO.js"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { SMAAPass } from "three/addons/postprocessing/SMAAPass.js";
+import { N8AOPass } from "n8ao";
+import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from "three-mesh-bvh";
+THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
+THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+
+const ZONES = ["z1", "z2", "z3", "z4"];
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $("status").textContent = t; $("status").style.display = t ? "" : "none"; };
+
+// ---------- scene ----------
+const PR = Math.min(devicePixelRatio, 1.5);
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+renderer.setPixelRatio(PR); renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.3;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+// sky: vertical gradient dome (horizon haze -> zenith blue); the fog uses the horizon colour so far buildings melt into it
+const SKY = { top: new THREE.Color(0x5d8fc8), hor: new THREE.Color(0xdbe6ee), bot: new THREE.Color(0xb9b8b0) };
+const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { top: { value: SKY.top }, hor: { value: SKY.hor }, bot: { value: SKY.bot } },
+  vertexShader: "varying vec3 vd; void main(){ vd = normalize(position); vec4 p = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * p; gl_Position.z = gl_Position.w * 0.99999; }",
+  fragmentShader: "uniform vec3 top, hor, bot; varying vec3 vd; void main(){ float h = vd.y; vec3 c = h > 0.0 ? mix(hor, top, pow(clamp(h,0.0,1.0), 0.55)) : mix(hor, bot, clamp(-h*6.0,0.0,1.0)); gl_FragColor = vec4(c,1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}" });
+const sky = new THREE.Mesh(new THREE.SphereGeometry(3000, 32, 16), skyMat); sky.frustumCulled = false; scene.add(sky);
+scene.background = SKY.hor.clone();
+scene.fog = new THREE.Fog(SKY.hor.clone(), 250, 1400);
+const hemi = new THREE.HemisphereLight(0xdde8f5, 0x8a8170, 1.05); scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff3e2, 2.3); sun.castShadow = true; scene.add(sun); scene.add(sun.target);
+sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05;
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 1600;
+let sunAz = 215, sunEl = 50;                 // compass bearing / elevation of the sun (Taipei afternoon), changeable in the panel
+const sunDir = new THREE.Vector3();
+function setSunDir() { const b = THREE.MathUtils.degToRad(sunAz), e = THREE.MathUtils.degToRad(sunEl);
+  sunDir.set(Math.sin(b) * Math.cos(e), Math.sin(e), -Math.cos(b) * Math.cos(e)); }
+setSunDir();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 4000);
+// glass reflects the sky: a small environment map made from the sky dome
+{ const pm = new THREE.PMREMGenerator(renderer); const es = new THREE.Scene(); es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMat));
+  scene.environment = pm.fromScene(es, 0.02).texture; pm.dispose(); }
+// post: N8AO ambient occlusion (corners, arcades, under eaves) -> tone mapping / sRGB -> SMAA
+const composer = new EffectComposer(renderer);
+const ao = new N8AOPass(scene, camera, innerWidth, innerHeight);
+Object.assign(ao.configuration, { aoRadius: 2.0, distanceFalloff: 1.0, intensity: 2.2, halfRes: true, depthAwareUpsampling: true, gammaCorrection: false, aoSamples: 16, denoiseSamples: 8 });
+composer.addPass(ao); composer.addPass(new OutputPass());
+const smaa = new SMAAPass(innerWidth * PR, innerHeight * PR); composer.addPass(smaa);
+const Q = new URLSearchParams(location.search);
+let fx = { shadow: Q.get("shadow") !== "0", ao: Q.get("ao") !== "0" };
+sun.castShadow = fx.shadow; if (Q.get("smap")) sun.shadow.mapSize.set(+Q.get("smap"), +Q.get("smap"));
+const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);      // data are Z-up (E, N, Z) -> three Y-up
+const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: 0x9c9a92, roughness: 1, envMapIntensity: 0.3 }));
+groundPlane.position.set(300, 400, -3.0); groundPlane.receiveShadow = true; root.add(groundPlane);   // plain ground under the modelled streets (not walkable)
+// data (x=E, y=N, z=Z, local) <-> three: (x, z, -y)
+const toW = (x, y, z) => new THREE.Vector3(x, z, -y);
+
+// ---------- state ----------
+let mode = "walk", eye = 1.6, hfov = 75;
+const meshes = { building: [], street: [], tree: [], ground: [] };
+const buildings = {};            // zone -> [{id, kind, params}]
+let stations = [], geo = null, stIdx = -1, stMesh = null, atStation = null;
+const walk = new PointerLockControls(camera, renderer.domElement);
+const orbit = new OrbitControls(camera, renderer.domElement); orbit.enabled = false; orbit.enableDamping = true; orbit.maxPolarAngle = Math.PI * 0.49;
+const keys = {}; let vy = 0;
+
+function setFov() {
+  const v = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(hfov) / 2) / camera.aspect);
+  camera.fov = THREE.MathUtils.radToDeg(v); camera.updateProjectionMatrix();
+}
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; renderer.setSize(innerWidth, innerHeight); resizeFx(innerWidth, innerHeight, PR); setFov(); });
+setFov();
+
+// ---------- data ----------
+// deployed copies store the geometry gzip-compressed and split (<45 MB per file, GitHub Pages); local copies plain .bin
+async function loadBin(z, man) {
+  if (!man.parts) return (await fetch(`data/${z}.bin`)).arrayBuffer();
+  const blobs = await Promise.all(man.parts.map(async (p) => (await fetch(`data/${p}`)).blob()));
+  const ds = new Blob(blobs).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(ds).arrayBuffer();
+}
+async function loadZone(z) {
+  const man = await (await fetch(`data/${z}.json`)).json();
+  const buf = await loadBin(z, man);
+  buildings[z] = man.buildings;
+  const g = new THREE.Group(); g.name = z; root.add(g);
+  // z-fighting: coplanar faces of different colours (roof slab on the body top, wall skins on the body) flicker.
+  // Give every colour group a fixed depth bias: big groups (bodies) back, small groups (details) forward.
+  const bn = man.groups.filter((q) => q.cat === "building").map((q) => q.n).sort((a, b) => a - b);
+  const sn = man.groups.filter((q) => q.cat === "street").map((q) => q.n).sort((a, b) => a - b);   // streets: asphalt back, markings forward
+  const srank = (n) => { let lo = 0, hi = sn.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sn[m] < n) lo = m + 1; else hi = m; } return sn.length ? lo / sn.length : 0.5; };
+  const rank = (n) => { let lo = 0, hi = bn.length; while (lo < hi) { const m = (lo + hi) >> 1; if (bn[m] < n) lo = m + 1; else hi = m; } return bn.length ? lo / bn.length : 0.5; };
+  for (const gr of man.groups) {
+    const pos = new Float32Array(buf, gr.off, gr.n * 3);
+    const bid = new Uint16Array(buf, gr.off + gr.n * 12, gr.n);
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    geom.setAttribute("bid", new THREE.BufferAttribute(bid, 1));
+    geom.computeVertexNormals();                     // non-indexed -> flat faces
+    const col = new THREE.Color(gr.rgb[0] / 255, gr.rgb[1] / 255, gr.rgb[2] / 255).convertSRGBToLinear();
+    const glass = gr.alpha < 0.99 && gr.cat === "building";
+    const mat = new THREE.MeshStandardMaterial({ color: col, transparent: gr.alpha < 0.99, opacity: glass ? Math.max(gr.alpha, 0.82) : gr.alpha, side: THREE.DoubleSide,
+                                               roughness: glass ? 0.12 : 0.92, metalness: glass ? 0.35 : 0.0, envMapIntensity: glass ? 1.0 : 0.35,
+                                               depthWrite: gr.alpha >= 0.99, polygonOffset: true,
+                                               polygonOffsetFactor: gr.cat === "street" ? -2 + (srank(gr.n) - 0.5) * 3 : gr.cat === "building" ? (rank(gr.n) - 0.5) * 4 : 0,
+                                               polygonOffsetUnits: gr.cat === "street" ? -4 + Math.round((srank(gr.n) - 0.5) * 6) : gr.cat === "building" ? Math.round((rank(gr.n) - 0.5) * 8) : 0 });
+    const m = new THREE.Mesh(geom, mat); m.userData = { cat: gr.cat, zone: z };
+    m.castShadow = gr.alpha >= 0.99 && gr.cat !== "ground"; m.receiveShadow = true;
+    if (gr.cat !== "tree") geom.computeBoundsTree();
+    if (gr.cat === "ground") { mat.polygonOffset = true; mat.polygonOffsetFactor = 2; mat.polygonOffsetUnits = 4; }
+    meshes[gr.cat].push(m); g.add(m);
+  }
+  if (z === "ground") return;
+  const cb = document.createElement("label"); cb.innerHTML = `<input type="checkbox" checked> ${z.toUpperCase()}`;
+  cb.querySelector("input").onchange = (e) => { g.visible = e.target.checked; }; $("zones").append(cb);
+}
+
+async function loadStations() {
+  const j = await (await fetch("data/stations.json")).json(); stations = j.stations; geo = j.geo;
+  const sg = new THREE.SphereGeometry(0.15, 10, 8); const sm = new THREE.MeshBasicMaterial({ color: 0x19b5c9 });
+  stMesh = new THREE.InstancedMesh(sg, sm, stations.length); const M = new THREE.Matrix4();
+  stations.forEach((s, i) => { M.makeTranslation(s.x, s.y, s.h); stMesh.setMatrixAt(i, M); });
+  stMesh.instanceMatrix.needsUpdate = true; root.add(stMesh);
+}
+
+// ---------- geometry queries ----------
+const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+function groundAt(p, fromY) {                     // three coords; walkable = street + building tops below the knee
+  ray.set(new THREE.Vector3(p.x, fromY, p.z), new THREE.Vector3(0, -1, 0)); ray.far = 60;
+  const h = ray.intersectObjects([...meshes.street, ...meshes.building, ...meshes.ground].filter((m) => m.parent.visible && m.visible), false)[0];
+  return h ? h.point.y : null;
+}
+function blocked(p, dir, dist, gy) {
+  for (const hgt of [0.45, 1.1]) {
+    ray.set(new THREE.Vector3(p.x, gy + hgt, p.z), dir); ray.far = dist + 0.3;
+    if (ray.intersectObjects(meshes.building.filter((m) => m.parent.visible), false).length) return true;
+  }
+  return false;
+}
+
+// ---------- modes ----------
+function setMode(m) {
+  mode = m; $("mWalk").classList.toggle("on", m === "walk"); $("mBird").classList.toggle("on", m === "bird");
+  if (m === "bird") {
+    walk.unlock(); orbit.enabled = true;
+    const d = new THREE.Vector3(); camera.getWorldDirection(d);
+    orbit.target.copy(camera.position).addScaledVector(d, 40); orbit.target.y = Math.max(0, orbit.target.y - 10);
+    camera.position.y += 120; camera.position.addScaledVector(d, -80); orbit.update();
+  } else {
+    orbit.enabled = false; const t = orbit.target.clone(); const gy = groundAt(t, t.y + 200) ?? 0;
+    camera.position.set(t.x, gy + eye, t.z); camera.rotation.set(0, camera.rotation.y, 0, "YXZ");
+  }
+  $("cross").style.display = m === "walk" && walk.isLocked ? "block" : "none";
+}
+$("mWalk").onclick = () => setMode("walk"); $("mBird").onclick = () => setMode("bird");
+renderer.domElement.addEventListener("click", (e) => {
+  if (mode === "walk") { if (!walk.isLocked) { walk.lock(); return; } pick(0, 0); return; }
+  const r = renderer.domElement.getBoundingClientRect();
+  pick(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+});
+walk.addEventListener("lock", () => { $("cross").style.display = "block"; });
+walk.addEventListener("unlock", () => { $("cross").style.display = "none"; });
+
+// ---------- picking ----------
+function pick(nx, ny) {
+  ray.setFromCamera(new THREE.Vector2(nx, ny), camera); ray.far = 3000;
+  const objs = [...meshes.building.filter((m) => m.parent.visible)]; if (stMesh && stMesh.visible) objs.push(stMesh);
+  const h = ray.intersectObjects(objs, false)[0];
+  if (!h) { $("info").style.display = "none"; return; }
+  if (h.object === stMesh) { jumpTo(h.instanceId); return; }
+  const b = h.object.geometry.getAttribute("bid").getX(h.face.a), z = h.object.userData.zone;
+  const B = buildings[z][b - 1]; if (!B) return;
+  const p = B.params, rows = [["編號", B.id], ["類別", { front: "前排（有街景立面）", back: "後排（正射＋推估）", extra: "BUILDX 無外框，依點雲補建", old: "早期單元" }[B.kind] || B.kind],
+    ["名稱", p["名稱"]], ["H（牆頂）", p["H"] && `${(+p["H"]).toFixed(2)} m`], ["高度依據", p["高度依據"]], ["頂加依據", p["頂加依據"]], ["屋頂依據", p["屋頂依據"]],
+    ["外框依據", p["外框依據"]], ["分棟", p["分棟"]], ["未判讀", p["未判讀"]], ["資料來源", p["資料來源"]]].filter((r) => r[1]);
+  $("info").innerHTML = `<h2>${B.id}</h2><dl>${rows.map((r) => `<dt>${r[0]}</dt><dd>${String(r[1]).replace(/</g, "&lt;")}</dd>`).join("")}</dl>`;
+  $("info").style.display = "block";
+}
+
+// ---------- stations / Google ----------
+function camLocal() { const p = camera.position; return { x: p.x, y: -p.z, z: p.y }; }
+function nearestIdx() {
+  const c = camLocal(); let best = -1, bd = 1e9;
+  stations.forEach((s, i) => { const d = (s.x - c.x) ** 2 + (s.y - c.y) ** 2; if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+function jumpTo(i) {
+  if (i < 0 || i >= stations.length) return; const s = stations[i]; stIdx = i; atStation = s;
+  if (mode === "bird") { orbit.enabled = false; mode = "walk"; $("mWalk").classList.add("on"); $("mBird").classList.remove("on"); }
+  camera.position.copy(toW(s.x, s.y, s.h)); camera.rotation.order = "YXZ"; camera.rotation.x = 0; camera.rotation.z = 0;
+  $("stInfo").textContent = `${s.z.toUpperCase()} 站 ${s.n}（相機高度，與街景同位置）`;
+}
+function stepStation(dir) {                         // along the nearest stations, ordered by distance from the current one
+  if (!stations.length) return; const cur = stIdx >= 0 ? stations[stIdx] : stations[nearestIdx()];
+  const d = new THREE.Vector3(); camera.getWorldDirection(d); const fx = d.x, fy = -d.z;
+  let best = -1, bs = 1e9;
+  stations.forEach((s, i) => { if (s === cur) return; const dx = s.x - cur.x, dy = s.y - cur.y, dist = Math.hypot(dx, dy);
+    if (dist > 40) return; const dot = (dx * fx + dy * fy) / (dist || 1); if (dot * dir < 0.5) return; if (dist < bs) { bs = dist; best = i; } });
+  if (best >= 0) jumpTo(best);
+}
+function openGSV() {
+  if (!geo) return; const c = camLocal(); const lat = geo.lat[0] * c.x + geo.lat[1] * c.y + geo.lat[2], lng = geo.lng[0] * c.x + geo.lng[1] * c.y + geo.lng[2];
+  const d = new THREE.Vector3(); camera.getWorldDirection(d);
+  const heading = ((THREE.MathUtils.radToDeg(Math.atan2(d.x, -d.z)) % 360) + 360) % 360;
+  const pitch = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(d.y, -1, 1)));
+  let u = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat.toFixed(7)},${lng.toFixed(7)}&heading=${heading.toFixed(1)}&pitch=${pitch.toFixed(1)}&fov=${Math.min(100, Math.max(10, hfov)).toFixed(0)}`;
+  if (atStation && Math.hypot(atStation.x - c.x, atStation.y - c.y) < 0.5) u += `&pano=${encodeURIComponent(atStation.id)}`;
+  window.open(u, "_blank", "noopener");
+}
+$("gsv").onclick = openGSV; $("near").onclick = () => jumpTo(nearestIdx());
+$("next").onclick = () => stepStation(1); $("prev").onclick = () => stepStation(-1);
+$("go").onclick = () => { const v = $("stIn").value.trim().padStart(4, "0"); const c = camLocal();
+  const cand = stations.map((s, i) => [s, i]).filter(([s]) => s.n === v || s.id === $("stIn").value.trim());
+  cand.sort((a, b) => Math.hypot(a[0].x - c.x, a[0].y - c.y) - Math.hypot(b[0].x - c.x, b[0].y - c.y)); if (cand.length) jumpTo(cand[0][1]); };
+$("fov").oninput = (e) => { hfov = +e.target.value; $("fovV").textContent = `${hfov}°`; setFov(); };
+$("eye").oninput = (e) => { eye = +e.target.value; $("eyeV").textContent = `${eye.toFixed(1)} m`; };
+document.querySelectorAll("[data-cat]").forEach((cb) => cb.onchange = () => meshes[cb.dataset.cat].forEach((m) => m.visible = cb.checked));
+$("stVis").onchange = (e) => { if (stMesh) stMesh.visible = e.target.checked; };
+$("fxSh").checked = fx.shadow; $("fxAo").checked = fx.ao;
+$("fxSh").onchange = (e) => { fx.shadow = e.target.checked; sun.castShadow = fx.shadow; };
+$("fxAo").onchange = (e) => { fx.ao = e.target.checked; };
+$("sunAz").oninput = (e) => { sunAz = +e.target.value; $("sunAzV").textContent = `${sunAz}°`; setSunDir(); };
+$("sunEl").oninput = (e) => { sunEl = +e.target.value; $("sunElV").textContent = `${sunEl}°`; setSunDir(); };
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return; keys[e.code] = true;
+  if (e.code === "KeyN") jumpTo(nearestIdx()); if (e.code === "BracketRight") stepStation(1); if (e.code === "BracketLeft") stepStation(-1);
+  if (e.code === "KeyG") openGSV(); if (e.code === "KeyB") setMode(mode === "bird" ? "walk" : "bird");
+});
+addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+// ---------- loop ----------
+const clock = new THREE.Clock(); let lastPos = 0;
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  if (mode === "walk") {
+    const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    if (f || r) {
+      atStation = null;
+      const sp = (keys.ShiftLeft || keys.ShiftRight ? 4.2 : 1.4) * dt;
+      const fw = new THREE.Vector3(); camera.getWorldDirection(fw); fw.y = 0; fw.normalize(); const rt = new THREE.Vector3(-fw.z, 0, fw.x);
+      const mv = fw.multiplyScalar(f).add(rt.multiplyScalar(r)); if (mv.lengthSq()) mv.normalize().multiplyScalar(sp);
+      const gy0 = groundAt(camera.position, camera.position.y - eye + 0.9) ?? camera.position.y - eye;
+      for (const axis of [new THREE.Vector3(mv.x, 0, 0), new THREE.Vector3(0, 0, mv.z)]) {     // slide along walls
+        const L = axis.length(); if (L < 1e-6) continue;
+        if (!blocked(camera.position, axis.clone().normalize(), L, gy0)) camera.position.add(axis);
+      }
+      const gy = groundAt(camera.position, gy0 + 0.9);
+      if (gy !== null) camera.position.y = gy + eye;
+    }
+  } else orbit.update();
+  if (stMesh) stMesh.scale.setScalar(1);
+  if (performance.now() - lastPos > 250) { lastPos = performance.now(); const c = camLocal();
+    $("pos").textContent = `E ${(c.x + 301469.603).toFixed(1)}  N ${(c.y + 2771899.157).toFixed(1)}  高 ${(c.z + 4.027).toFixed(1)} m`; }
+  const hy = Math.max(0, camera.position.y); scene.fog.near = 250 + hy * 2; scene.fog.far = 1400 + hy * 5;   // high bird views: thinner haze
+  draw(); requestAnimationFrame(tick);
+}
+// sun shadow box follows the viewer: ~70 m around the point ahead in walk mode, wider from the air
+const _f = new THREE.Vector3();
+function updateSun() {
+  const hy = Math.max(0, camera.position.y);
+  const half = mode === "walk" ? 70 : THREE.MathUtils.clamp(hy * 1.6, 120, 600);
+  camera.getWorldDirection(_f); _f.y = 0; if (_f.lengthSq() < 1e-6) _f.set(0, 0, -1); _f.normalize();
+  const c = mode === "walk" ? camera.position.clone().addScaledVector(_f, half * 0.55) : orbit.target.clone();
+  const texel = (2 * half) / sun.shadow.mapSize.x; c.x = Math.round(c.x / texel) * texel; c.z = Math.round(c.z / texel) * texel;   // less shimmer
+  const sc = sun.shadow.camera; if (sc.right !== half) { sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half; sc.updateProjectionMatrix(); }
+  sun.target.position.copy(c); sun.position.copy(c).addScaledVector(sunDir, 700); sun.target.updateMatrixWorld();
+  sun.shadow.normalBias = mode === "walk" ? 0.05 : 0.05 * half / 70;
+  ao.configuration.aoRadius = mode === "walk" ? 2.0 : THREE.MathUtils.clamp(hy * 0.03, 2.0, 12.0);
+  ao.configuration.distanceFalloff = mode === "walk" ? 1.0 : 0.5;
+  sky.position.copy(camera.position);
+}
+function draw() {
+  updateSun();
+  if (fx.ao) composer.render(); else { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.render(scene, camera); }
+}
+function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h); ao.setSize(w * pr, h * pr); smaa.setSize(w * pr, h * pr); }
+
+(async () => {
+  try {
+    await loadStations(); status("載入街景站完成，載入建物…");
+    for (const z of ZONES) { status(`載入 ${z.toUpperCase()}…`); try { await loadZone(z); } catch (e) { console.warn(z, e); } }
+    try { await loadZone("ground"); } catch (e) { console.warn("ground", e); }
+    const s0 = stations.reduce((a, s) => (Math.hypot(s.x - 30, s.y - 380) < Math.hypot(a.x - 30, a.y - 380) ? s : a), stations[0]);
+    jumpTo(stations.indexOf(s0)); status(""); tick();
+    window.__walk = { camera, jumpTo, groundAt, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
+    // QA: street-level shots at every k-th station, looking both ways along the street -> POST /qa/ (serve.py, local only)
+    window.__qa = async (k = 4, w = 640, h = 400, from = 0, to = 1e9) => {
+      const old = [renderer.getSize(new THREE.Vector2()), camera.aspect]; renderer.setPixelRatio(1); renderer.setSize(w, h); resizeFx(w, h, 1); camera.aspect = w / h; setFov();
+      if (stMesh) stMesh.visible = false; const man = [];
+      for (let i = from; i < Math.min(stations.length, to); i += k) {
+        const s = stations[i];
+        let nb = null, bd = 1e9; stations.forEach((q) => { const d = Math.hypot(q.x - s.x, q.y - s.y); if (q !== s && d > 3 && d < 25 && d < bd) { bd = d; nb = q; } });
+        const yaw0 = nb ? Math.atan2(nb.x - s.x, nb.y - s.y) : 0;              // compass bearing to the nearest neighbour station
+        for (const [tag, yaw] of [["a", yaw0], ["b", yaw0 + Math.PI]]) {
+          camera.position.copy(toW(s.x, s.y, s.h)); camera.rotation.order = "YXZ"; camera.rotation.set(-0.05, -yaw, 0);
+          draw();
+          const blob = await (await fetch(renderer.domElement.toDataURL("image/jpeg", 0.82))).blob();   // sync read right after render (buffer not preserved)
+          const name = `${s.z}_${s.n}_${tag}.jpg`; await fetch(`qa/${name}`, { method: "POST", body: blob });
+          man.push({ name, z: s.z, n: s.n, id: s.id, x: s.x, y: s.y, heading: ((yaw * 180 / Math.PI) % 360 + 360) % 360 });
+        }
+      }
+      await fetch("qa/manifest.json", { method: "POST", body: JSON.stringify(man) });
+      renderer.setPixelRatio(PR); renderer.setSize(old[0].x, old[0].y); resizeFx(old[0].x, old[0].y, PR); camera.aspect = old[1]; setFov(); if (stMesh) stMesh.visible = true;
+      return man.length;
+    };
+  } catch (e) { status("載入失敗：請用 serve.py 開本機伺服器（不能直接雙擊 html）。" + e); }
+})();
+</script>
+</body>
+</html>
