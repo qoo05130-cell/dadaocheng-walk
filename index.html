@@ -50,6 +50,12 @@
   body.touch #bar button { padding: 7px 11px; } body.touch #ui { max-height: calc(100% - 210px); }
   body.touch .kbd-only { display: none; } body:not(.touch) .touch-only { display: none; }
   @media (max-width: 640px) { body.touch #info { top: 58px; bottom: auto; max-height: 40%; } body.touch #status { bottom: 160px; } }
+  /* street-view compare: fixed at a station, crossfade photo <-> model */
+  #cmp { left: 50%; transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom)); display: none; padding: 8px 10px; width: min(560px, calc(100% - 40px)); box-sizing: border-box; }
+  body.compare #cmp { display: block; } body.compare #joy, body.compare #status { display: none !important; }
+  #cmp .row { flex-wrap: nowrap; margin: 2px 0; } #cmp input[type=range] { flex: 1; width: auto; min-width: 80px; }
+  #cmp .lbl { font-size: 12px; white-space: nowrap; } #cmp .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #cmpBtn.on { background: #c9821f; border-color: #c9821f; color: #fff; }
 </style>
 </head>
 <body>
@@ -57,7 +63,7 @@
 <div id="joy" title="移動"><div id="knob"></div></div>
 <div id="bar" class="panel">
   <h1>大稻埕步行模型</h1>
-  <button id="mWalk" class="on" title="步行">步行</button><button id="mBird" title="B">鳥瞰</button><button id="gsv" title="G">街景</button>
+  <button id="mWalk" class="on" title="步行">步行</button><button id="mBird" title="B">鳥瞰</button><button id="gsv" title="G">街景</button><button id="cmpBtn" title="C：在街景站上把模型和街景照片疊在一起比對">比對</button>
   <button id="menu" title="設定（H 隱藏全部介面）">☰ 設定</button>
 </div>
 <div id="ui" class="panel">
@@ -94,10 +100,17 @@
   <fieldset><legend>操作</legend>
     <div class="muted touch-only" style="margin-bottom:4px">觸控：左下搖桿移動（推越遠越快）、單指拖曳畫面轉頭、點一下看建物資料。鳥瞰：單指旋轉、雙指平移／縮放，搖桿也能平移。</div>
     <div class="muted kbd-only">步行：點畫面鎖定滑鼠，<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動、<kbd>Shift</kbd> 三倍速、滾輪調速度、滑鼠轉向、<kbd>Esc</kbd> 解除；鎖定時點一下＝查看準星指的建物。
-      <kbd>N</kbd> 最近站、<kbd>[</kbd><kbd>]</kbd> 前後站、<kbd>G</kbd> 開街景、<kbd>B</kbd> 鳥瞰、<kbd>H</kbd> 隱藏介面。鳥瞰：拖曳旋轉、右鍵平移、<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 平移、點建物看資料、點青色站跳過去。</div>
+      <kbd>N</kbd> 最近站、<kbd>[</kbd><kbd>]</kbd> 前後站、<kbd>G</kbd> 開街景、<kbd>B</kbd> 鳥瞰、<kbd>H</kbd> 隱藏介面、<kbd>C</kbd> 街景比對（本機版：站上疊照片，拖曳轉頭、滾輪縮放、空白鍵對調）。鳥瞰：拖曳旋轉、右鍵平移、<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 平移、點建物看資料、點青色站跳過去。</div>
   </fieldset>
 </div>
 <div id="pos">載入中…</div>
+<div id="cmp" class="panel">
+  <div class="row"><span class="lbl">街景</span><input id="cmpA" type="range" min="0" max="100" value="50"><span class="lbl">模型</span>
+    <span class="lbl" id="cmpV" style="width:34px;text-align:right">50%</span></div>
+  <div class="row"><button id="cmpPrev" title="[">‹ 上一站</button><button id="cmpNext" title="]">下一站 ›</button>
+    <button id="cmpP">街景</button><button id="cmpH">一半</button><button id="cmpM">模型</button><button id="cmpX" title="Esc">離開</button></div>
+  <div class="muted" id="cmpInfo">—</div>
+</div>
 <div id="info" class="panel"></div>
 <div id="status" class="panel">載入中…</div>
 
@@ -200,7 +213,7 @@ async function loadBin(z, man) {
   return new Response(ds).arrayBuffer();
 }
 async function loadZone(z) {
-  const man = await (await fetch(`data/${z}.json`)).json();
+  const man = await (await fetch(`data/${z}.json`, { cache: "no-cache" })).json();
   const buf = await loadBin(z, man);
   buildings[z] = man.buildings;
   const g = new THREE.Group(); g.name = z; root.add(g);
@@ -268,7 +281,7 @@ async function loadZone(z) {
 }
 
 async function loadStations() {
-  const j = await (await fetch("data/stations.json")).json(); stations = j.stations; geo = j.geo;
+  const j = await (await fetch("data/stations.json", { cache: "no-cache" })).json(); stations = j.stations; geo = j.geo;
   const sg = new THREE.SphereGeometry(0.15, 10, 8); const sm = new THREE.MeshBasicMaterial({ color: 0x19b5c9 });
   stMesh = new THREE.InstancedMesh(sg, sm, stations.length); const M = new THREE.Matrix4();
   stations.forEach((s, i) => { M.makeTranslation(s.x, s.y, s.h); stMesh.setMatrixAt(i, M); });
@@ -308,7 +321,7 @@ $("mWalk").onclick = () => setMode("walk"); $("mBird").onclick = () => setMode("
 let lastPtr = "mouse";
 renderer.domElement.addEventListener("pointerdown", (e) => { lastPtr = e.pointerType; }, true);
 renderer.domElement.addEventListener("click", (e) => {
-  if (mode === "walk") { if (lastPtr === "touch") return; if (!walk.isLocked) { walk.lock(); return; } pick(0, 0); return; }
+  if (mode === "walk") { if (lastPtr === "touch" || cmp) return; if (!walk.isLocked) { walk.lock(); return; } pick(0, 0); return; }
   const r = renderer.domElement.getBoundingClientRect();
   pick(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
 });
@@ -335,14 +348,15 @@ $("joy").addEventListener("pointermove", (e) => { if (e.pointerId === joy.id) jo
 $("joy").addEventListener("pointerup", joyEnd); $("joy").addEventListener("pointercancel", joyEnd);
 const look = { id: null };
 renderer.domElement.addEventListener("pointerdown", (e) => {
-  if (e.pointerType !== "touch") return; setTouch();
-  if (innerWidth <= 640 && $("ui").classList.contains("open")) setMenu(false);      // tapping the scene closes the drawer on phones
+  if (e.pointerType !== "touch" && !cmp) return;                                    // mouse drags the view only in compare mode
+  if (e.pointerType === "touch") { setTouch(); if (innerWidth <= 640 && $("ui").classList.contains("open")) setMenu(false); }   // tapping the scene closes the drawer on phones
   if (mode !== "walk" || look.id !== null) return;
+  try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) {}
   Object.assign(look, { id: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now() });
 });
 renderer.domElement.addEventListener("pointermove", (e) => {
   if (e.pointerId !== look.id || mode !== "walk") return;
-  const k = 0.0045 * hfov / 75; camera.rotation.order = "YXZ";
+  const k = THREE.MathUtils.degToRad(hfov) / innerWidth; camera.rotation.order = "YXZ";   // the scene stays under the finger / cursor
   camera.rotation.y += (e.clientX - look.x) * k;
   camera.rotation.x = THREE.MathUtils.clamp(camera.rotation.x + (e.clientY - look.y) * k, -1.45, 1.45);
   look.x = e.clientX; look.y = e.clientY;
@@ -354,11 +368,60 @@ const lookEnd = (e) => {
   }
 };
 renderer.domElement.addEventListener("pointerup", lookEnd); renderer.domElement.addEventListener("pointercancel", lookEnd);
+// ---------- street-view compare: stand on a station, the panorama drawn over the model with a crossfade ----------
+// The panorama is sampled per pixel along the view ray with the station's camera rotation (camera = R (P - C); pano
+// centre = camera +z, x right, y down), so photo and model share one camera exactly. Local server only: the
+// panoramas are never published (deploy has no /pano/).
+const PANO_OK = ["localhost", "127.0.0.1"].includes(location.hostname) || Q0("pano") === "1";
+let cmp = null;                                   // { a: model weight 0..1, s: station }
+const panoMat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, transparent: true, fog: false, side: THREE.BackSide, toneMapped: false,
+  uniforms: { map: { value: null }, R: { value: new THREE.Matrix3() }, alpha: { value: 0.5 } },
+  vertexShader: "varying vec3 vd; void main(){ vd = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+  fragmentShader: "uniform sampler2D map; uniform mat3 R; uniform float alpha; varying vec3 vd; const float PI = 3.141592653589793;\n" +
+    "void main(){ vec3 d = normalize(vd); vec3 X = R * vec3(d.x, -d.z, d.y);\n" +
+    "  float u = 0.5 + atan(X.x, X.z) / (2.0 * PI), v = 0.5 + atan(X.y, length(X.xz)) / PI;\n" +
+    "  gl_FragColor = vec4(texture2D(map, vec2(u, 1.0 - v)).rgb, alpha); }" });
+const panoScene = new THREE.Scene(), panoMesh = new THREE.Mesh(new THREE.SphereGeometry(100, 64, 32), panoMat);
+panoMesh.frustumCulled = false; panoScene.add(panoMesh);
+async function loadPano(s) {
+  cmp.s = s; const tag = `${s.z.toUpperCase()} 站 ${s.n}`;
+  if (!s.R) { $("cmpInfo").textContent = `${tag}：這站沒有相機姿態`; return; }
+  $("cmpInfo").textContent = `${tag}：載入街景…`;
+  const tex = await new THREE.TextureLoader().loadAsync(`pano/${s.z}/${s.n}_${s.id}.jpg`).catch(() => null);
+  if (!cmp || cmp.s !== s) { if (tex) tex.dispose(); return; }
+  if (!tex) { $("cmpInfo").textContent = `${tag}：街景載入失敗`; return; }
+  tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; tex.wrapS = THREE.RepeatWrapping; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  if (panoMat.uniforms.map.value) panoMat.uniforms.map.value.dispose();
+  panoMat.uniforms.map.value = tex; panoMat.uniforms.R.value.set(...s.R);
+  $("cmpInfo").textContent = `${tag}　拖曳轉頭・滾輪縮放・空白鍵對調${s.hfix ? "　（此站相機高度經校正，照片可能上下偏）" : ""}`;
+}
+function setA(v) { v = THREE.MathUtils.clamp(v, 0, 1); if (cmp) cmp.a = v; $("cmpA").value = Math.round(v * 100); $("cmpV").textContent = `${Math.round(v * 100)}%`; }
+function setCompare(on) {
+  if (on && !PANO_OK) { status("公開版不含街景影像，比對模式只能在本機版（serve.py）使用"); setTimeout(() => status(""), 4000); return; }
+  if (on === !!cmp) return;
+  if (on) {
+    if (mode !== "walk") setMode("walk");
+    walk.unlock(); cmp = { a: +$("cmpA").value / 100, s: null };
+    jumpTo(atStation ? stations.indexOf(atStation) : nearestIdx());
+    if (stMesh) stMesh.visible = false; $("info").style.display = "none";
+  } else {
+    cmp = null; if (panoMat.uniforms.map.value) { panoMat.uniforms.map.value.dispose(); panoMat.uniforms.map.value = null; }
+    if (stMesh) stMesh.visible = $("stVis").checked;
+  }
+  document.body.classList.toggle("compare", !!cmp); $("cmpBtn").classList.toggle("on", !!cmp);
+}
+if (!PANO_OK) $("cmpBtn").style.display = "none";
+$("cmpBtn").onclick = () => setCompare(!cmp); $("cmpX").onclick = () => setCompare(false);
+$("cmpA").oninput = (e) => setA(+e.target.value / 100);
+$("cmpP").onclick = () => setA(0); $("cmpH").onclick = () => setA(0.5); $("cmpM").onclick = () => setA(1);
+$("cmpPrev").onclick = () => stepStation(-1); $("cmpNext").onclick = () => stepStation(1);
 // movement speed (m/s); Shift = x3; mouse wheel while walking changes it
 let speed = +(store.get("walk.speed") || 4);
 function setSpeed(v) { speed = THREE.MathUtils.clamp(Math.round(v * 2) / 2, 1, 20); $("spd").value = speed; $("spdV").textContent = `${speed} m/s`; store.set("walk.speed", speed); }
 setSpeed(speed); $("spd").oninput = (e) => setSpeed(+e.target.value);
-renderer.domElement.addEventListener("wheel", (e) => { if (mode !== "walk") return; e.preventDefault(); setSpeed(speed * (e.deltaY < 0 ? 1.2 : 1 / 1.2));
+renderer.domElement.addEventListener("wheel", (e) => {
+  if (cmp) { e.preventDefault(); hfov = THREE.MathUtils.clamp(hfov * (e.deltaY < 0 ? 1 / 1.1 : 1.1), 20, 110); $("fov").value = hfov; $("fovV").textContent = `${Math.round(hfov)}°`; setFov(); return; }
+  if (mode !== "walk") return; e.preventDefault(); setSpeed(speed * (e.deltaY < 0 ? 1.2 : 1 / 1.2));
   status(`速度 ${speed} m/s`); clearTimeout(setSpeed.t); setSpeed.t = setTimeout(() => status(""), 900); }, { passive: false });
 
 // ---------- picking ----------
@@ -389,13 +452,26 @@ function jumpTo(i) {
   if (mode === "bird") { orbit.enabled = false; mode = "walk"; $("mWalk").classList.add("on"); $("mBird").classList.remove("on"); }
   camera.position.copy(toW(s.x, s.y, s.h)); camera.rotation.order = "YXZ"; camera.rotation.x = 0; camera.rotation.z = 0;
   $("stInfo").textContent = `${s.z.toUpperCase()} 站 ${s.n}（相機高度，與街景同位置）`;
+  if (cmp) loadPano(s);
 }
 function stepStation(dir) {                         // along the nearest stations, ordered by distance from the current one
-  if (!stations.length) return; const cur = stIdx >= 0 ? stations[stIdx] : stations[nearestIdx()];
+  if (!stations.length) return;
+  if (cmp && dir < 0 && cmp.hist && cmp.hist.length) { jumpTo(cmp.hist.pop()); return; }         // compare: "previous" retraces the path
+  const cur = stIdx >= 0 ? stations[stIdx] : stations[nearestIdx()];
+  if (cmp && dir > 0) { cmp.hist = cmp.hist || []; const from = stations.indexOf(cur); setTimeout(() => { if (cmp && stIdx !== from) cmp.hist.push(from); }); }
   const d = new THREE.Vector3(); camera.getWorldDirection(d); const fx = d.x, fy = -d.z;
   let best = -1, bs = 1e9;
   stations.forEach((s, i) => { if (s === cur) return; const dx = s.x - cur.x, dy = s.y - cur.y, dist = Math.hypot(dx, dy);
     if (dist > 40) return; const dot = (dx * fx + dy * fy) / (dist || 1); if (dot * dir < 0.5) return; if (dist < bs) { bs = dist; best = i; } });
+  if (best < 0) {                                    // looking across the street (e.g. at a facade): step along the street axis instead
+    let nb = null, nd = 1e9;
+    stations.forEach((s) => { if (s === cur) return; const dd = Math.hypot(s.x - cur.x, s.y - cur.y); if (dd > 1 && dd < 40 && dd < nd) { nd = dd; nb = s; } });
+    if (nb) {
+      const ax = (nb.x - cur.x) / nd, ay = (nb.y - cur.y) / nd, sg = Math.sign(ax * fx + ay * fy) || 1;
+      stations.forEach((s, i) => { if (s === cur) return; const dx = s.x - cur.x, dy = s.y - cur.y, dist = Math.hypot(dx, dy);
+        if (dist > 40 || dist < 1) return; if ((dx * ax + dy * ay) / dist * sg * dir < 0.7) return; if (dist < bs) { bs = dist; best = i; } });
+    }
+  }
   if (best >= 0) jumpTo(best);
 }
 function openGSV() {
@@ -426,7 +502,7 @@ function ramp(h) {                                // 0 m warm -> 8 m green -> 20
 }
 async function loadCloud() {
   cloudLoading = true; $("cloudInfo").textContent = "載入中…";
-  const man = await (await fetch("data/cloud.json")).json(); cloud = new THREE.Group(); cloud.name = "cloud"; let tot = 0;
+  const man = await (await fetch("data/cloud.json", { cache: "no-cache" })).json(); cloud = new THREE.Group(); cloud.name = "cloud"; let tot = 0;
   for (const zz of man.zones) {
     const buf = await loadBin(`cloud_${zz.zone}`, zz); const n = zz.n;
     const Q = new Uint16Array(buf, 0, n * 3), H = new Uint8Array(buf, n * 6, n);
@@ -491,6 +567,9 @@ $("qual").onchange = (e) => setQuality(e.target.value);
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return; keys[e.code] = true;
   if (e.code === "KeyH") document.body.classList.toggle("hideui");
+  if (e.code === "KeyC") setCompare(!cmp);
+  if (cmp && e.code === "Escape") setCompare(false);
+  if (cmp && e.code === "Space") { e.preventDefault(); setA(1 - cmp.a); }
   if (e.code === "KeyN") jumpTo(nearestIdx()); if (e.code === "BracketRight") stepStation(1); if (e.code === "BracketLeft") stepStation(-1);
   if (e.code === "KeyG") openGSV(); if (e.code === "KeyB") setMode(mode === "bird" ? "walk" : "bird");
 });
@@ -510,7 +589,7 @@ function tick() {
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - joy.y, r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + joy.x;
   const boost = keys.ShiftLeft || keys.ShiftRight ? 3 : 1;
   if (mode === "walk") {
-    if (f || r) {
+    if ((f || r) && !cmp) {                        // compare mode: fixed on the station
       atStation = null;
       const sp = speed * boost * dt;
       const fw = new THREE.Vector3(); camera.getWorldDirection(fw); fw.y = 0; fw.normalize(); const rt = new THREE.Vector3(-fw.z, 0, fw.x);
@@ -556,6 +635,10 @@ function updateSun() {
 function draw() {
   updateSun();
   if (fx.ao) composer.render(); else { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.render(scene, camera); }
+  if (cmp && panoMat.uniforms.map.value && cmp.a < 1) {          // photo over the model, opacity = 1 - model weight
+    panoMat.uniforms.alpha.value = 1 - cmp.a; panoMesh.position.copy(camera.position);
+    renderer.autoClear = false; renderer.render(panoScene, camera); renderer.autoClear = true;
+  }
 }
 function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h); ao.setSize(w * pr, h * pr); smaa.setSize(w * pr, h * pr); }
 
@@ -568,7 +651,7 @@ function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h)
     jumpTo(stations.indexOf(s0)); tick();
     const hint = TOUCH ? "左下搖桿移動　拖曳畫面轉頭　點建物看資料" : "點畫面開始步行　WASD 移動　滾輪調速度　H 隱藏介面";
     status(hint); setTimeout(() => { if ($("status").textContent === hint) status(""); }, 7000);
-    window.__walk = { camera, jumpTo, groundAt, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
+    window.__walk = { camera, jumpTo, setCompare, setA, cmp: () => cmp, groundAt, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
     // QA: street-level shots at every k-th station, looking both ways along the street -> POST /qa/ (serve.py, local only)
     window.__qa = async (k = 4, w = 640, h = 400, from = 0, to = 1e9) => {
       const old = [renderer.getSize(new THREE.Vector2()), camera.aspect]; renderer.setPixelRatio(1); renderer.setSize(w, h); resizeFx(w, h, 1); camera.aspect = w / h; setFov();
