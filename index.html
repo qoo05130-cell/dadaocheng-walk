@@ -651,7 +651,7 @@ function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h)
     jumpTo(stations.indexOf(s0)); tick();
     const hint = TOUCH ? "左下搖桿移動　拖曳畫面轉頭　點建物看資料" : "點畫面開始步行　WASD 移動　滾輪調速度　H 隱藏介面";
     status(hint); setTimeout(() => { if ($("status").textContent === hint) status(""); }, 7000);
-    window.__walk = { camera, jumpTo, setCompare, setA, cmp: () => cmp, groundAt, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
+    window.__walk = { camera, jumpTo, setCompare, setA, cmp: () => cmp, groundAt, meshes, panoMat, panoScene, panoMesh, stations: () => stations, setHfov: (v) => { hfov = v; setFov(); }, updateSun, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
     // QA: street-level shots at every k-th station, looking both ways along the street -> POST /qa/ (serve.py, local only)
     window.__qa = async (k = 4, w = 640, h = 400, from = 0, to = 1e9) => {
       const old = [renderer.getSize(new THREE.Vector2()), camera.aspect]; renderer.setPixelRatio(1); renderer.setSize(w, h); resizeFx(w, h, 1); camera.aspect = w / h; setFov();
