@@ -99,8 +99,8 @@
   </fieldset>
   <fieldset><legend>操作</legend>
     <div class="muted touch-only" style="margin-bottom:4px">觸控：左下搖桿移動（推越遠越快）、單指拖曳畫面轉頭、點一下看建物資料。鳥瞰：單指旋轉、雙指平移／縮放，搖桿也能平移。</div>
-    <div class="muted kbd-only">步行：點畫面鎖定滑鼠，<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動、<kbd>Shift</kbd> 三倍速、滾輪調速度、滑鼠轉向、<kbd>Esc</kbd> 解除；鎖定時點一下＝查看準星指的建物。
-      <kbd>N</kbd> 最近站、<kbd>[</kbd><kbd>]</kbd> 前後站、<kbd>G</kbd> 開街景、<kbd>B</kbd> 鳥瞰、<kbd>H</kbd> 隱藏介面、<kbd>C</kbd> 街景比對（本機版：站上疊照片，拖曳轉頭、滾輪縮放、空白鍵對調）。鳥瞰：拖曳旋轉、右鍵平移、<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 平移、點建物看資料、點青色站跳過去。</div>
+    <div class="muted kbd-only">步行：點畫面鎖定滑鼠，<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動、<kbd>Shift</kbd> 三倍速、滾輪調速度、按住滾輪拖曳平移、滑鼠轉向、<kbd>Esc</kbd> 解除；鎖定時點一下＝查看準星指的建物。
+      <kbd>N</kbd> 最近站、<kbd>[</kbd><kbd>]</kbd> 前後站、<kbd>G</kbd> 開街景、<kbd>B</kbd> 鳥瞰、<kbd>H</kbd> 隱藏介面、<kbd>C</kbd> 街景比對（本機版：站上疊照片，拖曳轉頭、滾輪縮放、空白鍵對調）。鳥瞰：拖曳旋轉、按住滾輪或右鍵平移、滾輪縮放、<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 平移、點建物看資料、點青色站跳過去。</div>
   </fieldset>
 </div>
 <div id="pos">載入中…</div>
@@ -195,6 +195,7 @@ const buildings = {};            // zone -> [{id, kind, params}]
 let stations = [], geo = null, stIdx = -1, stMesh = null, atStation = null;
 const walk = new PointerLockControls(camera, renderer.domElement);
 const orbit = new OrbitControls(camera, renderer.domElement); orbit.enabled = false; orbit.enableDamping = true; orbit.maxPolarAngle = Math.PI * 0.49;
+orbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };   // wheel button drag = pan (scroll still zooms)
 const keys = {}; let vy = 0;
 
 function setFov() {
@@ -424,6 +425,25 @@ renderer.domElement.addEventListener("wheel", (e) => {
   if (mode !== "walk") return; e.preventDefault(); setSpeed(speed * (e.deltaY < 0 ? 1.2 : 1 / 1.2));
   status(`速度 ${speed} m/s`); clearTimeout(setSpeed.t); setSpeed.t = setTimeout(() => status(""), 900); }, { passive: false });
 
+// walk: hold the mouse wheel and drag = pan (sideways / forward-back), works with or without the mouse locked
+const mpan = { on: false };
+renderer.domElement.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); });   // no browser autoscroll
+renderer.domElement.addEventListener("pointerdown", (e) => {
+  if (e.button !== 1 || mode !== "walk" || cmp) return; e.preventDefault();
+  Object.assign(mpan, { on: true, x: e.clientX, y: e.clientY }); walk.pointerSpeed = 0;            // no turning while panning
+  if (!walk.isLocked) try { renderer.domElement.setPointerCapture(e.pointerId); } catch (err) {}
+});
+addEventListener("pointermove", (e) => {
+  if (!mpan.on) return;
+  const dx = walk.isLocked ? e.movementX : e.clientX - mpan.x, dy = walk.isLocked ? e.movementY : e.clientY - mpan.y;
+  mpan.x = e.clientX; mpan.y = e.clientY; if (!dx && !dy) return;
+  const k = 0.03 * (keys.ShiftLeft || keys.ShiftRight ? 3 : 1);                                  // metres per pixel
+  const fw = new THREE.Vector3(); camera.getWorldDirection(fw); fw.y = 0; fw.normalize(); const rt = new THREE.Vector3(-fw.z, 0, fw.x);
+  atStation = null; walkStep(rt.multiplyScalar(-dx * k).add(fw.multiplyScalar(dy * k)));
+});
+function mpanEnd(e) { if (mpan.on && (e.type !== "pointerup" || e.button === 1 || !e.buttons)) { mpan.on = false; walk.pointerSpeed = 1; } }
+addEventListener("pointerup", mpanEnd); addEventListener("blur", mpanEnd);
+
 // ---------- picking ----------
 function pick(nx, ny) {
   ray.setFromCamera(new THREE.Vector2(nx, ny), camera); ray.far = 3000;
@@ -584,6 +604,15 @@ function watchPerf(dt) {
   const ms = 1000 * perf.sum / perf.n; perf.sum = 0; perf.n = 0;
   if (ms > 40) setQuality(quality === "high" ? "mid" : "low", true);
 }
+function walkStep(mv) {                           // move on the ground, sliding along walls
+  const gy0 = groundAt(camera.position, camera.position.y - eye + 0.9) ?? camera.position.y - eye;
+  for (const axis of [new THREE.Vector3(mv.x, 0, 0), new THREE.Vector3(0, 0, mv.z)]) {
+    const L = axis.length(); if (L < 1e-6) continue;
+    if (!blocked(camera.position, axis.clone().normalize(), L, gy0)) camera.position.add(axis);
+  }
+  const gy = groundAt(camera.position, gy0 + 0.9);
+  if (gy !== null) camera.position.y = gy + eye;
+}
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.1); watchPerf(dt);
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - joy.y, r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + joy.x;
@@ -594,13 +623,7 @@ function tick() {
       const sp = speed * boost * dt;
       const fw = new THREE.Vector3(); camera.getWorldDirection(fw); fw.y = 0; fw.normalize(); const rt = new THREE.Vector3(-fw.z, 0, fw.x);
       const mv = fw.multiplyScalar(f).add(rt.multiplyScalar(r)), L = mv.length(); if (L) mv.multiplyScalar(sp * Math.min(1, L) / L);   // joystick: partial push = slower
-      const gy0 = groundAt(camera.position, camera.position.y - eye + 0.9) ?? camera.position.y - eye;
-      for (const axis of [new THREE.Vector3(mv.x, 0, 0), new THREE.Vector3(0, 0, mv.z)]) {     // slide along walls
-        const L = axis.length(); if (L < 1e-6) continue;
-        if (!blocked(camera.position, axis.clone().normalize(), L, gy0)) camera.position.add(axis);
-      }
-      const gy = groundAt(camera.position, gy0 + 0.9);
-      if (gy !== null) camera.position.y = gy + eye;
+      walkStep(mv);
     }
   } else {
     if (f || r) {                                  // bird: WASD pans over the ground, faster when higher up
