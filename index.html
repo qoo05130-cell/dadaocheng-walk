@@ -213,9 +213,20 @@ async function loadBin(z, man) {
   const ds = new Blob(blobs).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Response(ds).arrayBuffer();
 }
+// Start every download at once (compressed parts only, ~32 MB); decompress and build one zone at a time so the peak memory stays low.
+const pend = {};
+function prefetch(z) {
+  pend[z] = (async () => {
+    const man = await (await fetch(`data/${z}.json`, { cache: "no-cache" })).json();
+    const blobs = man.parts ? await Promise.all(man.parts.map(async (p) => (await fetch(`data/${p}`)).blob())) : null;
+    return { man, blobs };
+  })(); pend[z].catch(() => {});
+}
+function freeArray() { this.array = null; }       // colours are only needed on the GPU: drop the CPU copy after upload
 async function loadZone(z) {
-  const man = await (await fetch(`data/${z}.json`, { cache: "no-cache" })).json();
-  const buf = await loadBin(z, man);
+  if (!pend[z]) prefetch(z);
+  const { man, blobs } = await pend[z]; delete pend[z];
+  const buf = blobs ? await new Response(new Blob(blobs).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : await loadBin(z, man);
   buildings[z] = man.buildings;
   const g = new THREE.Group(); g.name = z; root.add(g);
   // z-fighting: coplanar faces of different colours (roof slab on the body top, wall skins on the body) flicker.
@@ -270,6 +281,9 @@ async function loadZone(z) {
     geom.setAttribute("color", new THREE.BufferAttribute(b.col, 3, true));
     geom.setAttribute("bid", new THREE.BufferAttribute(b.bid, 1));
     geom.computeVertexNormals();                     // non-indexed -> flat faces
+    { const nf = geom.getAttribute("normal").array, ni = new Int8Array(nf.length); for (let i = 0; i < nf.length; i++) ni[i] = Math.round(nf[i] * 127);
+      geom.setAttribute("normal", new THREE.BufferAttribute(ni, 3, true)); }   // 3 bytes instead of 12 per vertex (collision rays still read it)
+    geom.getAttribute("color").onUpload(freeArray);
     const m = new THREE.Mesh(geom, mat); m.userData = { cat: b.cat, zone: z };
     m.castShadow = !b.trans && b.cat !== "ground"; m.receiveShadow = true;
     if (b.cat !== "tree") geom.computeBoundsTree();
@@ -668,13 +682,21 @@ function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h)
 (async () => {
   try {
     await loadStations(); status("載入街景站完成，載入建物…");
-    for (const z of ZONES) { status(`載入 ${z.toUpperCase()}…`); try { await loadZone(z); } catch (e) { console.warn(z, e); } }
+    ["ground", ...ZONES].forEach(prefetch);
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     try { await loadZone("ground"); } catch (e) { console.warn("ground", e); }
+    status(`載入建物 1/${ZONES.length}…`); await frame();
+    try { await loadZone(ZONES[0]); } catch (e) { console.warn(ZONES[0], e); }
     const s0 = stations.reduce((a, s) => (Math.hypot(s.x - 5, s.y + 7.5) < Math.hypot(a.x - 5, a.y + 7.5) ? s : a), stations[0]);
     jumpTo(stations.indexOf(s0));
     { const p0 = toW(5.0, -7.5, 0), gy = groundAt(p0, 3) ?? -0.23;                                  // start: 迪化街, looking north to the corner tower (E 301474.6 N 2771891.7)
       camera.position.set(p0.x, gy + eye, p0.z); camera.rotation.set(0, 0.11, 0, "YXZ"); atStation = null; }
     tick();
+    // the start street is in the first zone: show it now, add the other zones while the visitor already looks around
+    for (let i = 1; i < ZONES.length; i++) {
+      status(`可以先逛，其餘分區載入中 ${i + 1}/${ZONES.length}…`); await frame();
+      try { await loadZone(ZONES[i]); } catch (e) { console.warn(ZONES[i], e); }
+    }
     const hint = TOUCH ? "左下搖桿移動　拖曳畫面轉頭　點建物看資料" : "點畫面開始步行　WASD 移動　滾輪調速度　H 隱藏介面";
     status(hint); setTimeout(() => { if ($("status").textContent === hint) status(""); }, 7000);
     window.__walk = { camera, jumpTo, setCompare, setA, cmp: () => cmp, groundAt, meshes, panoMat, panoScene, panoMesh, stations: () => stations, setHfov: (v) => { hfov = v; setFov(); }, updateSun, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
