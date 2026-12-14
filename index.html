@@ -56,6 +56,37 @@
   #cmp .row { flex-wrap: nowrap; margin: 2px 0; } #cmp input[type=range] { flex: 1; width: auto; min-width: 80px; }
   #cmp .lbl { font-size: 12px; white-space: nowrap; } #cmp .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #cmpBtn.on { background: #c9821f; border-color: #c9821f; color: #fff; }
+  /* phones and tablets: larger text and hit targets, notch / home-bar insets, landscape drawer */
+  html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+  button, select, label, input { touch-action: manipulation; }
+  #bar { top: calc(10px + env(safe-area-inset-top)); left: calc(10px + env(safe-area-inset-left)); max-width: calc(100% - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)); box-sizing: border-box; }
+  #bar button { white-space: nowrap; }
+  #ui { top: calc(58px + env(safe-area-inset-top)); left: calc(10px + env(safe-area-inset-left)); }
+  body.touch { font-size: 15px; }
+  body.touch #ui { top: calc(64px + env(safe-area-inset-top)); width: 320px; -webkit-overflow-scrolling: touch; }
+  body.touch #ui .sub, body.touch #ui legend, body.touch .muted, body.touch #info dt { font-size: 13px; }
+  body.touch #ui .row { gap: 10px; margin: 8px 0; }
+  body.touch #ui button, body.touch #cmp button { padding: 8px 12px; min-height: 38px; }
+  body.touch select { font: inherit; padding: 6px 8px; min-height: 38px; max-width: 100%; }
+  body.touch input[type=text] { padding: 7px 8px; width: 84px; font-size: 16px; }
+  body.touch input[type=range] { width: 150px; height: 30px; }
+  body.touch input[type=checkbox] { width: 20px; height: 20px; vertical-align: -4px; margin-right: 4px; }
+  body.touch #ui label { padding: 4px 2px; }
+  body.touch #info { right: calc(10px + env(safe-area-inset-right)); width: 300px; }
+  body.touch #info .x { font-size: 24px; padding: 4px 12px; }
+  body.touch #pos { right: calc(10px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); }
+  body.touch #status { font-size: 14px; max-width: calc(100% - 40px); box-sizing: border-box; text-align: center; }
+  @media (max-width: 640px) { body.touch #ui { width: auto; right: calc(10px + env(safe-area-inset-right)); max-height: calc(100% - 230px - env(safe-area-inset-top)); }
+    body.touch #info { top: calc(64px + env(safe-area-inset-top)); left: calc(10px + env(safe-area-inset-left)); width: auto; max-height: 34%; }
+    #cmp { padding: 8px; width: calc(100% - 16px); } #cmp .row { gap: 4px; } #cmp button { flex: 1 1 0; padding: 8px 2px !important; white-space: nowrap; font-size: 13px; } }
+  @media (max-height: 520px) and (orientation: landscape) { body.touch #ui { max-height: calc(100% - 76px - env(safe-area-inset-top)); z-index: 3; } body.touch #status { bottom: 12px; }
+    body.touch #joy { width: 104px; height: 104px; bottom: calc(14px + env(safe-area-inset-bottom)); } body.touch #info { max-height: calc(100% - 20px); } }
+  /* first load: centred card with a download bar until the start street can be drawn */
+  #load { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); z-index: 5; }
+  #load .card { width: min(340px, calc(100% - 48px)); text-align: center; }
+  #load h2 { font-size: 20px; margin: 0 0 6px; } #load p { margin: 6px 0; color: var(--muted); font-size: 14px; }
+  #load .track { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 14px 0 8px; }
+  #load .fill { height: 100%; width: 0%; background: var(--accent); border-radius: 4px; transition: width .2s; }
 </style>
 </head>
 <body>
@@ -75,7 +106,7 @@
   </fieldset>
   <fieldset><legend>街景站</legend>
     <div class="row"><button id="near" title="N">最近的站</button><button id="prev" title="[">‹</button><button id="next" title="]">›</button>
-      <input id="stIn" type="text" placeholder="站號"><button id="go">跳</button></div>
+      <input id="stIn" type="text" placeholder="站號" inputmode="numeric"><button id="go">跳</button><button id="home">回起點</button></div>
     <div class="muted" id="stInfo">—</div>
   </fieldset>
   <fieldset><legend>視角</legend>
@@ -113,6 +144,8 @@
 </div>
 <div id="info" class="panel"></div>
 <div id="status" class="panel">載入中…</div>
+<div id="load"><div class="card"><h2>大稻埕步行模型</h2><p>由街景照片重建的 LOD300 街區模型</p>
+  <div class="track"><div class="fill" id="loadFill"></div></div><p id="loadText">準備下載…</p></div></div>
 
 <script type="importmap">
 { "imports": {
@@ -217,11 +250,26 @@ async function loadBin(z, man) {
   return new Response(ds).arrayBuffer();
 }
 // Start every download at once (compressed parts only, ~32 MB); decompress and build one zone at a time so the peak memory stays low.
-const pend = {};
+const pend = {}, prog = {};                      // prog[zone] = { got, tot } bytes, for the first-load bar
+async function fetchBlob(url, z) {
+  const r = await fetch(url), len = +r.headers.get("content-length") || 0, q = prog[z] || (prog[z] = { got: 0, tot: 0 });
+  if (!r.body || !len) { const b = await r.blob(); q.tot += b.size; q.got += b.size; showProg(); return b; }
+  q.tot += len; const rd = r.body.getReader(), ch = [];
+  for (;;) { const { done, value } = await rd.read(); if (done) break; ch.push(value); q.got += value.length; showProg(); }
+  return new Blob(ch);
+}
+let loadStage = "dl";
+function showProg() {
+  if (loadStage !== "dl" || !$("load")) return;
+  const a = prog.ground || { got: 0, tot: 0 }, b = prog[ZONES[0]] || { got: 0, tot: 0 }, tot = a.tot + b.tot, got = a.got + b.got;
+  if (!tot) return;
+  $("loadFill").style.width = `${Math.min(100, 100 * got / tot).toFixed(0)}%`;
+  $("loadText").textContent = `下載起點街區 ${(got / 1e6).toFixed(1)}／${(tot / 1e6).toFixed(1)} MB`;
+}
 function prefetch(z) {
   pend[z] = (async () => {
     const man = await (await fetch(`data/${z}.json`, { cache: "no-cache" })).json();
-    const blobs = man.parts ? await Promise.all(man.parts.map(async (p) => (await fetch(`data/${p}`)).blob())) : null;
+    const blobs = man.parts ? await Promise.all(man.parts.map((p) => fetchBlob(`data/${p}`, z))) : null;
     return { man, blobs };
   })(); pend[z].catch(() => {});
 }
@@ -348,7 +396,7 @@ walk.addEventListener("unlock", () => { $("cross").style.display = "none"; docum
 // settings drawer: closed by default (remembered per browser), H hides every panel
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 function setMenu(open) { $("ui").classList.toggle("open", open); $("menu").classList.toggle("on", open); store.set("walk.menu", open ? "1" : "0"); }
-setMenu(store.get("walk.menu") === "1");
+setMenu(store.get("walk.menu") === "1" && innerWidth > 640 && innerHeight > 520);   // phones always start with the drawer closed
 $("menu").onclick = () => setMenu(!$("ui").classList.contains("open"));
 // ---------- touch: joystick (move / pan) + one-finger drag to look + tap to pick ----------
 function setTouch() { if (!TOUCH) { TOUCH = true; document.body.classList.add("touch"); } }
@@ -599,7 +647,7 @@ function setQuality(q, auto = false) {
   $("qualInfo").textContent = auto ? "畫面偏慢，已自動調降（可再調回）" : "";
   if (!auto) { qualAuto = false; store.set("walk.quality", q); }
 }
-setQuality(Q.get("q") || store.get("walk.quality") || (Q.get("ao") === "0" ? (Q.get("shadow") === "0" ? "low" : "mid") : TOUCH ? "mid" : "high"), true); $("qualInfo").textContent = "";
+setQuality(Q.get("q") || store.get("walk.quality") || (Q.get("ao") === "0" ? (Q.get("shadow") === "0" ? "low" : "mid") : TOUCH ? (navigator.deviceMemory && navigator.deviceMemory <= 4 ? "low" : "mid") : "high"), true); $("qualInfo").textContent = "";
 $("qual").onchange = (e) => setQuality(e.target.value);
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return; keys[e.code] = true;
@@ -684,23 +732,29 @@ function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h)
 
 (async () => {
   try {
-    await loadStations(); status("載入街景站完成，載入建物…");
+    status("");
+    if (typeof DecompressionStream === "undefined") { $("loadText").textContent = "這個瀏覽器版本太舊，無法解壓模型資料。請更新系統（iOS 16.4 以上）或改用 Chrome。"; return; }
+    await loadStations();
     ["ground", ...ZONES].forEach(prefetch);
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     try { await loadZone("ground"); } catch (e) { console.warn("ground", e); }
-    status(`載入建物 1/${ZONES.length}…`); await frame();
+    try { await pend[ZONES[0]]; } catch (e) {}
+    loadStage = "build"; $("loadFill").style.width = "100%"; $("loadText").textContent = "建立模型中，請稍候…"; await frame();
     try { await loadZone(ZONES[0]); } catch (e) { console.warn(ZONES[0], e); }
     const s0 = stations.reduce((a, s) => (Math.hypot(s.x - 5, s.y + 7.5) < Math.hypot(a.x - 5, a.y + 7.5) ? s : a), stations[0]);
     jumpTo(stations.indexOf(s0));
+    const goHome = () => { if (cmp) setCompare(false); if (mode !== "walk") setMode("walk"); const p0 = toW(5.0, -7.5, 0), gy = groundAt(p0, 3) ?? -0.23;
+      camera.position.set(p0.x, gy + eye, p0.z); camera.rotation.set(0, 0.11, 0, "YXZ"); atStation = null; if (innerWidth <= 640) setMenu(false); };
+    $("home").onclick = goHome;
     { const p0 = toW(5.0, -7.5, 0), gy = groundAt(p0, 3) ?? -0.23;                                  // start: 迪化街, looking north to the corner tower (E 301474.6 N 2771891.7)
       camera.position.set(p0.x, gy + eye, p0.z); camera.rotation.set(0, 0.11, 0, "YXZ"); atStation = null; }
-    tick();
+    tick(); $("load").remove();
     // the start street is in the first zone: show it now, add the other zones while the visitor already looks around
     for (let i = 1; i < ZONES.length; i++) {
       status(`可以先逛，其餘分區載入中 ${i + 1}/${ZONES.length}…`); await frame();
       try { await loadZone(ZONES[i]); } catch (e) { console.warn(ZONES[i], e); }
     }
-    const hint = TOUCH ? "左下搖桿移動　拖曳畫面轉頭　點建物看資料" : "點畫面開始步行　WASD 移動　滾輪調速度　H 隱藏介面";
+    const hint = TOUCH ? "搖桿移動・拖曳轉頭・點建物看資料" : "點畫面開始步行　WASD 移動　滾輪調速度　H 隱藏介面";
     status(hint); setTimeout(() => { if ($("status").textContent === hint) status(""); }, 7000);
     window.__walk = { camera, jumpTo, setCompare, setA, cmp: () => cmp, groundAt, meshes, panoMat, panoScene, panoMesh, stations: () => stations, setHfov: (v) => { hfov = v; setFov(); }, updateSun, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
     // QA: street-level shots at every k-th station, looking both ways along the street -> POST /qa/ (serve.py, local only)
@@ -723,7 +777,7 @@ function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h)
       renderer.setPixelRatio(PR); renderer.setSize(old[0].x, old[0].y); resizeFx(old[0].x, old[0].y, PR); camera.aspect = old[1]; setFov(); if (stMesh) stMesh.visible = true;
       return man.length;
     };
-  } catch (e) { status("載入失敗：請用 serve.py 開本機伺服器（不能直接雙擊 html）。" + e); }
+  } catch (e) { const msg = "載入失敗，請重新整理再試一次。" + e; if ($("load")) $("loadText").textContent = msg; else status(msg); }
 })();
 </script>
 </body>
