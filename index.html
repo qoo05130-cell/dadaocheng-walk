@@ -183,6 +183,9 @@ const Q = new URLSearchParams(location.search);
 let fx = { shadow: Q.get("shadow") !== "0", ao: Q.get("ao") !== "0" };
 sun.castShadow = fx.shadow; if (Q.get("smap")) sun.shadow.mapSize.set(+Q.get("smap"), +Q.get("smap"));
 const root = new THREE.Group(); root.rotation.x = -Math.PI / 2; scene.add(root);      // data are Z-up (E, N, Z) -> three Y-up
+// base plate under everything: units outside the surveyed ground (south end) and holes in the ground mesh no longer hang over the void
+{ const base = new THREE.Mesh(new THREE.CircleGeometry(4000, 48), new THREE.MeshStandardMaterial({ color: new THREE.Color(118 / 255, 118 / 255, 116 / 255).convertSRGBToLinear(), roughness: 0.95, metalness: 0 }));
+  base.rotation.x = -Math.PI / 2; base.position.y = -2.6; base.receiveShadow = true; scene.add(base); }
 const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: 0x9c9a92, roughness: 1, envMapIntensity: 0.3 }));
 groundPlane.position.set(300, 400, -3.0); groundPlane.receiveShadow = true; root.add(groundPlane);   // plain ground under the modelled streets (not walkable)
 // data (x=E, y=N, z=Z, local) <-> three: (x, z, -y)
