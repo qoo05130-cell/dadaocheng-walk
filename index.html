@@ -670,8 +670,11 @@ function resizeFx(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h)
     await loadStations(); status("載入街景站完成，載入建物…");
     for (const z of ZONES) { status(`載入 ${z.toUpperCase()}…`); try { await loadZone(z); } catch (e) { console.warn(z, e); } }
     try { await loadZone("ground"); } catch (e) { console.warn("ground", e); }
-    const s0 = stations.reduce((a, s) => (Math.hypot(s.x - 30, s.y - 380) < Math.hypot(a.x - 30, a.y - 380) ? s : a), stations[0]);
-    jumpTo(stations.indexOf(s0)); tick();
+    const s0 = stations.reduce((a, s) => (Math.hypot(s.x - 5, s.y + 7.5) < Math.hypot(a.x - 5, a.y + 7.5) ? s : a), stations[0]);
+    jumpTo(stations.indexOf(s0));
+    { const p0 = toW(5.0, -7.5, 0), gy = groundAt(p0, 3) ?? -0.23;                                  // start: 迪化街, looking north to the corner tower (E 301474.6 N 2771891.7)
+      camera.position.set(p0.x, gy + eye, p0.z); camera.rotation.set(0, 0.11, 0, "YXZ"); atStation = null; }
+    tick();
     const hint = TOUCH ? "左下搖桿移動　拖曳畫面轉頭　點建物看資料" : "點畫面開始步行　WASD 移動　滾輪調速度　H 隱藏介面";
     status(hint); setTimeout(() => { if ($("status").textContent === hint) status(""); }, 7000);
     window.__walk = { camera, jumpTo, setCompare, setA, cmp: () => cmp, groundAt, meshes, panoMat, panoScene, panoMesh, stations: () => stations, setHfov: (v) => { hfov = v; setFov(); }, updateSun, THREE, renderer, scene, toW, setFov, stMesh: () => stMesh, ao, sun, fx, draw, setSun: (a, e) => { sunAz = a; sunEl = e; setSunDir(); } };   // for scripted checks
